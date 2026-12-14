@@ -127,7 +127,7 @@ Python 标准库 `zipfile.ZIP64_LIMIT` 默认为 2 GiB（`0x7FFFFFFF`），导�
   1. **`SubFrameLogo::onUpdate`**：状态 3 完成后直跳状态 7，跳过片头 Logo 视频。
   2. **`Hid::loadResidentVibrateData`**：入口改写为 `RET`，跳过启动后台线程解压解析 17.9 MiB Switch HD 震动曲线 `vib.txt`（Android 端所有震动播放函数均为空 `RET`）。
   3. **`MainFrame::onUpdate`**：State 7（挂载常驻 FPD 资源包）结束后由 `MOV W8, #8` 改写为 `MOV W8, #9`，直入 `SubFrameApplication`，跳过 `SubFramePatch`（在线 `Conductor::query` HTTPS 请求与补丁 UI 初始化/销毁）及 `SubFrameAccount`。
-  4. **`SpecConfig::hasPurchaseItemPack`**：直接返回 `0`，跳过 `GameInstance::onInitialize` 中 `PurchaseManager` 的 2.1 MiB 缓冲分配与 Google Play Billing 启动查询（同时 `isLockedSkin()` 在空指针下保持全皮肤解锁）。
+  4. **`SpecConfig::hasPurchaseItemPack` 与 `PurchaseManager::getItemPackBoughtFlag`**：前者直接返回 `0`，跳过 `GameInstance::onInitialize` 中 `PurchaseManager` 的 2.1 MiB 缓冲分配与 Google Play Billing 启动查询；后者同步改写为 `MOVZ W0, #1; RET`（不解引用 `this` 指针），避免点击「全新开始」进入 `TitleSelect::onOpen_()` / `TitleSelect::update_()` 时因 `PurchaseManager*` 为空指针触发 `SIGSEGV`（`0x5a`），同时保持 UNLIMITED 篇章与全部皮肤解锁状态。
   5. **`bxgame::views::Boot::onUpdateView`**：跳过加载与卸载 `"Boot"` 菜单（`boot_h.gut` 及 4 张启动 `.webp`），待 `savedata::Requestable` 完成后在黑幕下无缝切换至 `TitleView`。
   6. **`bxgame::views::TitleView::onUpdateView`**：将标题画面初始黑屏淡入由 `1.0s` 缩短为 `0.125s`（`FMOV S0, #0.125`）。
   7. **精准字体子集化**：`GuiFontCreator::FaceMapContainer::addFace` 不按文件名去重，启动时会按 `Font_en.cfg` 将重定向的字体同步读取并解析 5 份。将 `collect_subset_codepoints` 由全量 GB2312（3.24 MiB）精简为全游戏实需字符集 + 基础标点/假名/拉丁字符（1.43 MiB，100% 字形覆盖），同步字体读取与 FreeType 解析量减少约 9 MiB。

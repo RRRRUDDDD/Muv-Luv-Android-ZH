@@ -24,6 +24,7 @@ from typing import Dict, Optional, Tuple
 _LIBSTUB_RET_OFFSETS = (0x84654, 0x91748, 0x93698, 0x9486C)
 _ARM64_RET = b"\xc0\x03\x5f\xd6"
 _ARM64_RET_ZERO = b"\x00\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #0; RET
+_ARM64_RET_ONE = b"\x20\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #1; RET
 _ARM64_NOP = b"\x1f\x20\x03\xd5"
 _ZIP64_LIMIT = 0xFFFFFFFF
 
@@ -40,6 +41,10 @@ _SYM_HID_LOAD_VIBRATE = "_ZN5smash2fw2io3hid3Hid23loadResidentVibrateDataEv"
 _SYM_MAINFRAME_ON_UPDATE = "_ZN5smash2fw5frame9MainFrame8onUpdateEf"
 _SYM_WAITING_MARK_DISAPPEAR = "_ZN5smash2fw5frame11WaitingMark9disappearEb"
 _SYM_SPEC_HAS_PURCHASE = "_ZNK6bxgame10SpecConfig19hasPurchaseItemPackEv"
+_SYM_PURCHASE_GET_BOUGHT = (
+    "_ZNK6bxgame8purchase15PurchaseManager21getItemPackBoughtFlagE"
+    "RKNSt6__ndk112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEE"
+)
 _SYM_BOOT_UPDATE_VIEW = "_ZN6bxgame5views4Boot12onUpdateViewEf"
 _SYM_MENU_LOAD = "_ZN6bxgame5menus11MenuManager8loadMenuEPKcb"
 _SYM_VIEW_CHANGE = "_ZN5smash2fw4view7Service10changeViewEPKc"
@@ -363,7 +368,7 @@ def patch_native_hide_screen_bg(data: bytes) -> Tuple[bytes, int]:
 def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
     """Eliminate white boot flash and aggressively speed up cold startup in `libnative-activity.so`.
 
-    Applies 7 symbol-anchored, pattern-verified ARM64 patches while preserving 100% of
+    Applies 8 symbol-anchored, pattern-verified ARM64 edits (across 7 groups) while preserving 100% of
     essential initialization (`Database::doInitialize`, `SystemSaveData::doLoad`,
     `SubFrameLogo::checkProductKey`, `AdManager::checkInitialized`, `MainFrame::mountResidentPackFile`,
     `SubFrameApplication` / `GameInstance` / local `savedata::Requestable`):
@@ -377,8 +382,12 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
     4. `MainFrame::onUpdate`: after resident pack mounting (state 7), jump directly to
        state 9 (`SubFrameApplication`) instead of state 8 (`SubFramePatch` online Conductor
        HTTPS check + `SubFrameAccount` cloud/external account UI init/teardown).
-    5. `SpecConfig::hasPurchaseItemPack`: return `0` to skip `PurchaseManager` 2.1 MiB buffer
-       allocation & Google Play Billing IPC/network polling while keeping all skins unlocked.
+    5. `SpecConfig::hasPurchaseItemPack` & `PurchaseManager::getItemPackBoughtFlag`:
+       return `0` from `hasPurchaseItemPack` to skip `PurchaseManager` 2.1 MiB buffer
+       allocation & Google Play Billing IPC/network polling, and return `1` directly from
+       `getItemPackBoughtFlag` (without dereferencing `this`) so `TitleSelect::onOpen_()`
+       and `TitleSelect::update_()` never crash on a null `PurchaseManager*` while keeping
+       UNLIMITED and all skins unlocked.
     6. `bxgame::views::Boot::onUpdateView`: skip loading/unloading the `"Boot"` menu
        (`boot_h.gut` + 4 `.webp` splash textures) and transition seamlessly under black fade
        into `TitleView` once `savedata::Requestable` finishes.
@@ -392,6 +401,7 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
         _SYM_HID_LOAD_VIBRATE,
         _SYM_MAINFRAME_ON_UPDATE,
         _SYM_SPEC_HAS_PURCHASE,
+        _SYM_PURCHASE_GET_BOUGHT,
         _SYM_BOOT_UPDATE_VIEW,
         _SYM_TITLE_UPDATE_VIEW,
     ):
@@ -500,13 +510,21 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
     struct.pack_into("<I", buf, _v2f(state8_va), 0x52800128)  # MOVZ W8, #9
     patched += 1
 
-    # 5. SpecConfig::hasPurchaseItemPack: return 0 to skip Google Play Billing startup query
-    #    (GameInstance::isLockedSkin returns 0 / unlocked when PurchaseManager* is null).
+    # 5. SpecConfig::hasPurchaseItemPack -> 0 to skip Google Play Billing startup query,
+    #    and PurchaseManager::getItemPackBoughtFlag -> 1 (without dereferencing `this`) so
+    #    TitleSelect::onOpen_() / TitleSelect::update_() stay null-safe and keep UNLIMITED unlocked.
     pur_va, pur_sz = sym_defs[_SYM_SPEC_HAS_PURCHASE]
     if pur_sz < 8:
         raise ValueError(f"SpecConfig::hasPurchaseItemPack too small ({pur_sz} bytes)")
     pur_fo = _v2f(pur_va)
     buf[pur_fo : pur_fo + 8] = _ARM64_RET_ZERO
+    patched += 1
+
+    bought_va, bought_sz = sym_defs[_SYM_PURCHASE_GET_BOUGHT]
+    if bought_sz < 8:
+        raise ValueError(f"PurchaseManager::getItemPackBoughtFlag too small ({bought_sz} bytes)")
+    bought_fo = _v2f(bought_va)
+    buf[bought_fo : bought_fo + 8] = _ARM64_RET_ONE
     patched += 1
 
     # 6. bxgame::views::Boot::onUpdateView: skip loading/unloading the "Boot" menu (boot_h.gut + 4 WebP textures),

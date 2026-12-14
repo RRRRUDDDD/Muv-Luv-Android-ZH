@@ -25,5 +25,5 @@
 
 ## 4. 二进制补丁与 ApkVision 幂等处理
 
-- `libnative-activity.so` 内的云存档图标隐藏（4 处）、画面外纯黑（1 处）及极速冷启动/防闪白（7 处）均通过 ELF `.dynsym` / `.rela.plt` 符号动态锚定，100% 兼容 Alternative v1.2.43。
+- `libnative-activity.so` 内的云存档图标隐藏（4 处）、画面外纯黑（1 处）及极速冷启动/防闪白（8 处，含 `PurchaseManager::getItemPackBoughtFlag` 固定返回 `1` 防空指针加固）均通过 ELF `.dynsym` / `.rela.plt` 符号动态锚定，100% 兼容 Alternative v1.2.43。
 - `libstub.so` 的 ApkVision 弹窗去钩偏移在 Alternative v1.2.43 中位于 `0x916F8`、`0x93648`、`0x9481C`（相对前作整体前移 `0x50` 字节）；`patch_apkvision_libstub` 与 `patch_apkvision_dex` 均具备幂等检测，可安全作用于原版或已去壳 APK。

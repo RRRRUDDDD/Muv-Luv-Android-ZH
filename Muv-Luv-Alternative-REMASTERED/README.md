@@ -18,7 +18,7 @@
 - **100% 汉字字形覆盖与精准子集化**：自动嵌入并子集化简体中文字体（Windows 默认选用等线 `Deng.ttf`，由 15.6 MiB 精简至 1.36 MiB），实时校验全部 2,974 个已用汉字（100% 覆盖），大幅减少冷启动字体加载开销。
 - **移动端体验优化**：
   - **双重横屏锁定**：同时修补二进制 `AndroidManifest.xml` 与 `libstub.so` 运行时 `setRequestedOrientation` 调用点（默认 `sensorLandscape`）。
-  - **极速冷启动与全程纯黑防闪白**：切换 `Theme.Black.NoTitleBar.Fullscreen` 并应用 7 项 ARM64 符号锚定补丁（跳过片头白屏与 Logo 视频、跳过 17.9 MiB Switch 震动表、跳过在线补丁/账户/计费查询与启动菜单、缩短标题淡入至 `0.125s`）。
+  - **极速冷启动与全程纯黑防闪白**：切换 `Theme.Black.NoTitleBar.Fullscreen` 并应用 8 处 ARM64 符号锚定补丁（跳过片头白屏与 Logo 视频、跳过 17.9 MiB Switch 震动表、跳过在线补丁/账户/计费查询并加固 `PurchaseManager` 空指针访问、跳过启动菜单、缩短标题淡入至 `0.125s`）。
   - **隐藏无效云存档图标与画面外纯黑省电显示**：默认隐藏标题画面不可用的云存档按钮，并隐藏游戏画面及 CG 鉴赏画面（`data/` 与 `data_spec/` 四份 `.gut`）外的装饰性背景。
   - **大体积 APK (>2 GiB) 流式重打包**：突破 Python `zipfile` 2 GiB ZIP64 限制，全程流式拷贝 2.5+ GiB 资源并自动完成 `zipalign -p -f 4` 与 `apksigner` v1/v2 签名校验。
 

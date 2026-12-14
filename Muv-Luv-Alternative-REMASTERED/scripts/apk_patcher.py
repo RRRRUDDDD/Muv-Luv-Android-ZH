@@ -23,6 +23,7 @@ from typing import Dict, Optional, Tuple
 _LIBSTUB_RET_OFFSETS = (0x916F8, 0x93648, 0x9481C)
 _ARM64_RET = b"\xc0\x03\x5f\xd6"
 _ARM64_RET_ZERO = b"\x00\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #0; RET
+_ARM64_RET_ONE = b"\x20\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #1; RET
 _ARM64_NOP = b"\x1f\x20\x03\xd5"
 _ZIP64_LIMIT = 0xFFFFFFFF
 
@@ -39,6 +40,10 @@ _SYM_HID_LOAD_VIBRATE = "_ZN5smash2fw2io3hid3Hid23loadResidentVibrateDataEv"
 _SYM_MAINFRAME_ON_UPDATE = "_ZN5smash2fw5frame9MainFrame8onUpdateEf"
 _SYM_WAITING_MARK_DISAPPEAR = "_ZN5smash2fw5frame11WaitingMark9disappearEb"
 _SYM_SPEC_HAS_PURCHASE = "_ZNK6bxgame10SpecConfig19hasPurchaseItemPackEv"
+_SYM_PURCHASE_GET_BOUGHT = (
+    "_ZNK6bxgame8purchase15PurchaseManager21getItemPackBoughtFlagE"
+    "RKNSt6__ndk112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEE"
+)
 _SYM_BOOT_UPDATE_VIEW = "_ZN6bxgame5views4Boot12onUpdateViewEf"
 _SYM_MENU_LOAD = "_ZN6bxgame5menus11MenuManager8loadMenuEPKcb"
 _SYM_VIEW_CHANGE = "_ZN5smash2fw4view7Service10changeViewEPKc"
@@ -346,6 +351,7 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
         _SYM_HID_LOAD_VIBRATE,
         _SYM_MAINFRAME_ON_UPDATE,
         _SYM_SPEC_HAS_PURCHASE,
+        _SYM_PURCHASE_GET_BOUGHT,
         _SYM_BOOT_UPDATE_VIEW,
         _SYM_TITLE_UPDATE_VIEW,
     ):
@@ -453,12 +459,21 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
     struct.pack_into("<I", buf, _v2f(state8_va), 0x52800128)  # MOVZ W8, #9
     patched += 1
 
-    # 5. SpecConfig::hasPurchaseItemPack: return 0 to skip Google Play Billing startup query.
+    # 5. SpecConfig::hasPurchaseItemPack -> 0 to skip Google Play Billing startup query,
+    #    and PurchaseManager::getItemPackBoughtFlag -> 1 (without dereferencing `this`) so
+    #    TitleSelect::onOpen_() / TitleSelect::update_() stay null-safe when PurchaseManager* is null.
     pur_va, pur_sz = sym_defs[_SYM_SPEC_HAS_PURCHASE]
     if pur_sz < 8:
         raise ValueError(f"SpecConfig::hasPurchaseItemPack too small ({pur_sz} bytes)")
     pur_fo = _v2f(pur_va)
     buf[pur_fo : pur_fo + 8] = _ARM64_RET_ZERO
+    patched += 1
+
+    bought_va, bought_sz = sym_defs[_SYM_PURCHASE_GET_BOUGHT]
+    if bought_sz < 8:
+        raise ValueError(f"PurchaseManager::getItemPackBoughtFlag too small ({bought_sz} bytes)")
+    bought_fo = _v2f(bought_va)
+    buf[bought_fo : bought_fo + 8] = _ARM64_RET_ONE
     patched += 1
 
     # 6. bxgame::views::Boot::onUpdateView: skip loading/unloading the "Boot" menu.
