@@ -21,7 +21,6 @@
   - **极速冷启动与全程纯黑防闪白**：切换 `Theme.Black.NoTitleBar.Fullscreen` 并应用 ARM64 符号锚定补丁（跳过片头白屏与 Logo 视频、跳过 17.9 MiB Switch 震动表、跳过在线补丁/账户/计费查询与启动菜单、缩短标题淡入至 `0.125s`，可通过 `--keep-boot-logos` 恢复）。
   - **隐藏无效云存档图标**：默认在 `libnative-activity.so` 中隐藏标题画面不可用的云存档按钮并禁用其点击回调（可通过 `--keep-cloud-icon` 保留）。
   - **画面外纯黑省电显示**：默认隐藏游戏画面及 CG 鉴赏画面外的装饰性填充背景，使非 16:9 / 4:3 屏幕边缘呈现纯黑（OLED 省电、减少干扰，可通过 `--keep-screen-bg` 恢复原版填充背景）。
-  - **自动幂等剥离 ApkVision 钩子**：默认以代码方式剥离 `libstub.so` 与 `classes2.dex` 中的 ApkVision 弹窗挂钩（可通过 `--keep-apkvision` 保留）。
   - **大体积 APK (>2 GiB) 流式重打包**：规避 Python `zipfile` 2 GiB ZIP64 限制，全程流式拷贝 2.74 GB 资源，自动执行 `zipalign -p -f 4` 与 `apksigner` v1/v2 签名校验。
 
 ## 环境要求
@@ -69,7 +68,7 @@ python3 -m scripts.build_zh_apk \
 | `--font` | 指定自定义 `.ttf` / `.otf` 简体中文字体路径 | 自动检测系统字体 |
 | `--builtin-font` | 不嵌入外部字体，仅将 `Font.cfg` 重定向至游戏内置 `FOTC-ARDABIAOSONGGBHEAVY.otf` | 关闭 |
 | `--orientation` | 屏幕方向锁定：`sensorLandscape`、`landscape`、`userLandscape`、`unspecified` | `sensorLandscape` |
-| `--official-url` | 覆盖标题画面「官方网站」跳转链接（传入空字符串 `""` 保留原链接） | `https://github.com/RRRRUDDDD/Muv-Luv-Android-ZH` |
+| `--official-url` | 覆盖标题画面外链地址并将按钮文字设为「项目主页」（传入空字符串 `""` 保留原链接与「官方网站」文字） | `https://github.com/RRRRUDDDD/Muv-Luv-Android-ZH` |
 | `--keep-cloud-icon` | 保留标题画面云存档图标（默认隐藏） | 关闭 |
 | `--keep-screen-bg` | 保留游戏画面及 CG 鉴赏画面外的背景填充（默认纯黑不显示） | 关闭 |
 | `--keep-boot-logos` | 保留片头 Logo 视频与启动等待画面（默认开启极速冷启动并防闪白） | 关闭 |

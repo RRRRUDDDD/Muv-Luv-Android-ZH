@@ -13,6 +13,7 @@ import re
 import shutil
 import struct
 import subprocess
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path
@@ -50,6 +51,8 @@ _SYM_VIEW_CHANGE = "_ZN5smash2fw4view7Service10changeViewEPKc"
 _SYM_SAVEDATA_IS_WORKING = "_ZNK6bxgame8savedata11Requestable16isRequestWorkingEv"
 _SYM_TITLE_UPDATE_VIEW = "_ZN6bxgame5views9TitleView12onUpdateViewEf"
 _SYM_MENU_FADE_IN = "_ZN6bxgame5menus11MenuManager6fadeInEfiii"
+_SYM_MAINFRAME_GET_VERSION = "_ZNK5smash2fw5frame9MainFrame16getVersionStringEv"
+_SYM_MAINFRAME_REMAKE_VERSION = "_ZN5smash2fw5frame9MainFrame19remakeVersionStringEv"
 
 # Android ActivityInfo.screenOrientation constants
 ORIENTATION_MAP: Dict[str, int] = {
@@ -556,6 +559,43 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
     return bytes(buf), patched
 
 
+def patch_native_version_string(data: bytes, version_text: str) -> Tuple[bytes, int]:
+    """Override `MainFrame::getVersionString()` / `remakeVersionString()` to return `version_text`."""
+    _v2f, sym_defs, _plt = _parse_arm64_elf_symbols(data)
+    for req in (_SYM_MAINFRAME_GET_VERSION, _SYM_MAINFRAME_REMAKE_VERSION):
+        if req not in sym_defs:
+            raise ValueError(f"Required symbol {req} not found in libnative-activity.so")
+
+    get_va, get_sz = sym_defs[_SYM_MAINFRAME_GET_VERSION]
+    remake_va, remake_sz = sym_defs[_SYM_MAINFRAME_REMAKE_VERSION]
+    encoded = version_text.encode("utf-8") + b"\x00"
+    if get_sz < 8 or remake_sz < 8 + len(encoded):
+        raise ValueError(
+            f"Version string {version_text!r} ({len(encoded)} bytes) exceeds remakeVersionString capacity ({remake_sz - 8})"
+        )
+
+    str_va = remake_va + 8
+    delta_get = str_va - get_va
+    delta_remake = str_va - remake_va
+    if not (-0x100000 <= delta_get < 0x100000):
+        raise ValueError(f"ADR delta out of range: {delta_get:#x}")
+
+    def _encode_adr_x0(delta: int) -> int:
+        immlo = delta & 0x3
+        immhi = (delta >> 2) & 0x7FFFF
+        return 0x10000000 | (immlo << 29) | (immhi << 5)
+
+    buf = bytearray(data)
+    get_fo = _v2f(get_va)
+    remake_fo = _v2f(remake_va)
+    struct.pack_into("<I", buf, get_fo, _encode_adr_x0(delta_get))
+    buf[get_fo + 4 : get_fo + 8] = _ARM64_RET
+    struct.pack_into("<I", buf, remake_fo, _encode_adr_x0(delta_remake))
+    buf[remake_fo + 4 : remake_fo + 8] = _ARM64_RET
+    buf[remake_fo + 8 : remake_fo + 8 + len(encoded)] = encoded
+    return bytes(buf), 2
+
+
 _GUT_BG_WIDGET_RE = re.compile(
     r"(<WidgetNode>\s*<Name>bg</Name>.*?)<Children>.*?</Children>(.*?</WidgetNode>)",
     re.DOTALL,
@@ -569,6 +609,87 @@ def strip_gut_bg_widget(gut_bytes: bytes) -> Tuple[bytes, int]:
     if count != 1:
         raise ValueError("Could not locate `<WidgetNode><Name>bg</Name>...<Children>` in .gut layout")
     return new_text.encode("utf-8"), count
+
+
+def patch_title_gut_layout(
+    gut_bytes: bytes,
+    button_rects: Dict[str, Tuple[int, Optional[int]]],
+    *,
+    ver_x: Optional[int] = 7,
+    ver_width: Optional[int] = 600,
+) -> Tuple[bytes, int]:
+    """Adjust title-screen button X/Width and widen `_ver` TextNode while preserving exact XML formatting."""
+    text = gut_bytes.decode("utf-8")
+    edits = 0
+
+    for btn_name, (new_x, new_w) in button_rects.items():
+        pat = re.compile(
+            r"(<ButtonComponentRefNodeOfComponentReferenceWidget>\s*"
+            r"<IsViewEdit>[^<]*</IsViewEdit>\s*<IsLockEdit>[^<]*</IsLockEdit>\s*"
+            r"<Name>" + re.escape(btn_name) + r"</Name>\s*"
+            r"<Position>\s*<X>)([^<]+)(</X>\s*<Y>[^<]+</Y>\s*</Position>\s*"
+            r"<Size>\s*<Width>)([^<]+)(</Width>)"
+        )
+        def _repl_btn(m: re.Match, nx: int = new_x, nw: Optional[int] = new_w) -> str:
+            w_val = str(nw) if nw is not None else m.group(4)
+            return f"{m.group(1)}{nx}{m.group(3)}{w_val}{m.group(5)}"
+
+        text, cnt = pat.subn(_repl_btn, text)
+        if cnt != 1:
+            raise ValueError(f"Expected 1 ButtonComponentRefNode for {btn_name!r}, found {cnt}")
+        edits += cnt
+
+    if ver_x is not None and ver_width is not None:
+        ver_pat = re.compile(
+            r"(<TextNode\b[^>]*>\s*"
+            r"<IsViewEdit>[^<]*</IsViewEdit>\s*<IsLockEdit>[^<]*</IsLockEdit>\s*"
+            r"<Name>_ver</Name>\s*"
+            r"<Position>\s*<X>)([^<]+)(</X>\s*<Y>[^<]+</Y>\s*</Position>\s*"
+            r"<Size>\s*<Width>)([^<]+)(</Width>)"
+        )
+        text, cnt = ver_pat.subn(rf"\g<1>{ver_x}\g<3>{ver_width}\g<5>", text)
+        if cnt != 1:
+            raise ValueError(f"Expected 1 TextNode for '_ver', found {cnt}")
+        edits += cnt
+
+    out_bytes = text.encode("utf-8")
+    ET.fromstring(out_bytes)
+    return out_bytes, edits
+
+
+def patch_main_gut_title_center(gut_bytes: bytes) -> Tuple[bytes, int]:
+    """Align the `<Name>title</Name>` header horizontally to the center of `_save_btn` in `main_h/v.gut`."""
+    text = gut_bytes.decode("utf-8")
+    btn_m = re.search(
+        r"<ButtonComponentRefNodeOfComponentReferenceWidget>"
+        r"(?:\s*<(?:IsViewEdit|IsLockEdit)>[^<]*</(?:IsViewEdit|IsLockEdit)>)*"
+        r"\s*<Name>_save_btn</Name>\s*<Position>\s*<X>([^<]+)</X>\s*<Y>[^<]+</Y>\s*</Position>\s*"
+        r"<Size>\s*<Width>([^<]+)</Width>",
+        text,
+    )
+    if btn_m is None:
+        raise ValueError("Could not locate `_save_btn` ButtonComponentRefNode in main .gut layout")
+    btn_center = float(btn_m.group(1)) + float(btn_m.group(2)) / 2.0
+
+    title_pat = re.compile(
+        r"(<ComponentRefNodeOfComponentReferenceWidget>"
+        r"(?:\s*<(?:IsViewEdit|IsLockEdit)>[^<]*</(?:IsViewEdit|IsLockEdit)>)*"
+        r"\s*<Name>title</Name>\s*<Position>\s*<X>)([^<]+)(</X>\s*<Y>[^<]+</Y>\s*</Position>\s*"
+        r"<Size>\s*<Width>)([^<]+)(</Width>)"
+    )
+
+    def _repl_title(m: re.Match) -> str:
+        title_w = float(m.group(4))
+        new_x = int(round(btn_center - title_w / 2.0))
+        return f"{m.group(1)}{new_x}{m.group(3)}{m.group(4)}{m.group(5)}"
+
+    new_text, cnt = title_pat.subn(_repl_title, text)
+    if cnt != 1:
+        raise ValueError(f"Expected 1 `title` ComponentRefNode in main .gut layout, found {cnt}")
+
+    out_bytes = new_text.encode("utf-8")
+    ET.fromstring(out_bytes)
+    return out_bytes, cnt
 
 
 def patch_apkvision_libstub(data: bytes) -> Tuple[bytes, int]:

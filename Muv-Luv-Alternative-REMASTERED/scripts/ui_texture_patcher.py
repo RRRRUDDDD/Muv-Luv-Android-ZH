@@ -60,6 +60,10 @@ def _visual_units(line: str) -> float:
     return max(1.0, units)
 
 
+TITLE_LINK_BUTTON_STEMS = ("title/01_bt040", "title/01_bt041")
+TITLE_LINK_LABEL_PROJECT = "项目主页"
+TITLE_LINK_LABEL_OFFICIAL = "官方网站"
+
 # Map relative texture stem (without `_ja.webp` / `_en.webp`) to Simplified Chinese lines & style.
 # Format: stem -> (lines, font_size_ratio, fg_hex, border_hex, border_w, bg_spec)
 ZH_TEXTURE_TEXTS: Dict[str, Tuple[List[str], float, str, str, int, Optional[str]]] = {
@@ -72,8 +76,8 @@ ZH_TEXTURE_TEXTS: Dict[str, Tuple[List[str], float, str, str, int, Optional[str]
     "title/01_bt021": (["CG鉴赏"], 0.46, "FDDEC8", "9C3D12", 3, None),
     "title/01_bt030": (["环境设定"], 0.46, "C6F4FA", "104868", 3, None),
     "title/01_bt031": (["环境设定"], 0.46, "FDDEC8", "9C3D12", 3, None),
-    "title/01_bt040": (["官方网站"], 0.44, "C6F4FA", "104868", 3, None),
-    "title/01_bt041": (["官方网站"], 0.44, "FDDEC8", "9C3D12", 3, None),
+    "title/01_bt040": ([TITLE_LINK_LABEL_PROJECT], 0.46, "C6F4FA", "104868", 3, None),
+    "title/01_bt041": ([TITLE_LINK_LABEL_PROJECT], 0.46, "FDDEC8", "9C3D12", 3, None),
     "title/01_bt050": (["鉴赏模式"], 0.46, "C6F4FA", "104868", 3, None),
     "title/01_bt051": (["鉴赏模式"], 0.46, "FDDEC8", "9C3D12", 3, None),
     "title/01_bt060": (["相册鉴赏"], 0.46, "C6F4FA", "104868", 3, None),
@@ -250,6 +254,8 @@ def _render_zh_webp(
     ffmpeg_bin: str,
     tmp_dir: Path,
     tag: str,
+    align: str = "center",
+    margin_x: int = 0,
 ) -> bytes:
     """Render a Simplified Chinese `.webp` at exact `(width, height)`, preserving transparency."""
     non_empty = [ln for ln in lines if ln]
@@ -273,6 +279,7 @@ def _render_zh_webp(
 
     filters: List[str] = []
     font_escaped = _escape_drawtext(str(font_path))
+    x_expr = f"w-text_w-{margin_x}" if align == "right" else "(w-text_w)/2"
     for idx, line in enumerate(lines):
         if not line:
             continue
@@ -282,7 +289,7 @@ def _render_zh_webp(
         filters.append(
             f"drawtext=fontfile='{font_escaped}':text='{txt_escaped}':"
             f"fontsize={font_size}:fontcolor=0x{color_hex}{border_part}:"
-            f"x=(w-text_w)/2:y={y_pos}"
+            f"x={x_expr}:y={y_pos}"
         )
 
     vf_expr = ",".join(filters) if filters else "null"
@@ -322,6 +329,7 @@ def build_pack_ui_replacements(
     pack_entries: Dict[str, bytes],
     font_path: Optional[Path],
     target_lang: str = "en",
+    title_link_label: str = TITLE_LINK_LABEL_PROJECT,
 ) -> Tuple[Dict[str, bytes], dict]:
     """Generate Simplified Chinese UI `.webp` replacements across both `data/` and `data_spec/`."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -352,6 +360,8 @@ def build_pack_ui_replacements(
         tmp_dir = Path(tmp_name)
         for prefix in GUI_TEX_PREFIXES:
             for stem, (lines, ratio, fg, bg_border, bw, bg_spec) in ZH_TEXTURE_TEXTS.items():
+                if stem in TITLE_LINK_BUTTON_STEMS:
+                    lines = [title_link_label]
                 ref_path = f"{prefix}{stem}_ja.webp"
                 if ref_path not in pack_entries:
                     ref_path = f"{prefix}{stem}_en.webp"
@@ -359,6 +369,8 @@ def build_pack_ui_replacements(
                     continue
 
                 width, height = _read_webp_dimensions(pack_entries[ref_path])
+                align = "right" if stem == "title/01_lic000" else "center"
+                margin_x = 33 if stem == "title/01_lic000" else 0
                 cache_key = (stem, width, height)
                 if cache_key not in rendered_cache:
                     safe_tag = f"{stem.replace('/', '_')}_{width}x{height}"
@@ -375,6 +387,8 @@ def build_pack_ui_replacements(
                         ffmpeg_bin=ffmpeg_bin,
                         tmp_dir=tmp_dir,
                         tag=safe_tag,
+                        align=align,
+                        margin_x=margin_x,
                     )
                     rendered_stems += 1
 
@@ -399,5 +413,6 @@ def build_pack_ui_replacements(
         "replaced_entries": len(replacements),
         "missing_stems": missing_stems,
         "font_used": str(resolved_font),
+        "title_link_label": title_link_label,
     }
     return replacements, stats

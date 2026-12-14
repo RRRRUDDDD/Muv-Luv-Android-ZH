@@ -78,6 +78,10 @@ def _visual_units(line: str) -> float:
     return max(1.0, units)
 
 
+TITLE_LINK_BUTTON_STEMS = ("title/01_bt040", "title/01_bt041")
+TITLE_LINK_LABEL_PROJECT = "项目主页"
+TITLE_LINK_LABEL_OFFICIAL = "官方网站"
+
 # Pure text / background UI texture table (base "blue" theme style).
 # Format: stem -> (lines, font_size_ratio, fg_hex, border_hex, border_w, bg_spec)
 #   bg_spec: None (transparent yuva420p) | "0xEFEFEF" (opaque yuv420p) | "0x15528F@0.82" (translucent yuva420p)
@@ -91,8 +95,8 @@ ZH_TEXTURE_TEXTS: Dict[str, Tuple[List[str], float, str, str, int, Optional[str]
     "title/01_bt021": (["CG鉴赏"], 0.46, "FDDEC8", "9C3D12", 3, None),
     "title/01_bt030": (["环境设定"], 0.46, "C6F4FA", "104868", 3, None),
     "title/01_bt031": (["环境设定"], 0.46, "FDDEC8", "9C3D12", 3, None),
-    "title/01_bt040": (["官方网站"], 0.44, "C6F4FA", "104868", 3, None),
-    "title/01_bt041": (["官方网站"], 0.44, "FDDEC8", "9C3D12", 3, None),
+    "title/01_bt040": ([TITLE_LINK_LABEL_PROJECT], 0.46, "C6F4FA", "104868", 3, None),
+    "title/01_bt041": ([TITLE_LINK_LABEL_PROJECT], 0.46, "FDDEC8", "9C3D12", 3, None),
     "title/01_bt050": (["鉴赏模式"], 0.46, "C6F4FA", "104868", 3, None),
     "title/01_bt051": (["鉴赏模式"], 0.46, "FDDEC8", "9C3D12", 3, None),
     "title/01_bt060": (["CG鉴赏"], 0.46, "C6F4FA", "104868", 3, None),
@@ -302,10 +306,12 @@ THEATER_THUMBS: Dict[str, Tuple[List[str], str, str, str, int]] = {
 }
 
 
-def iter_all_ui_texture_texts() -> Iterable[str]:
+def iter_all_ui_texture_texts(
+    title_link_label: str = TITLE_LINK_LABEL_PROJECT,
+) -> Iterable[str]:
     """Yield every localized UI texture string so font subsetting covers 100% of glyphs."""
-    for lines, _ratio, _fg, _bg_border, _bw, _bg_spec in ZH_TEXTURE_TEXTS.values():
-        yield from lines
+    for stem, (lines, _ratio, _fg, _bg_border, _bw, _bg_spec) in ZH_TEXTURE_TEXTS.items():
+        yield from ([title_link_label] if stem in TITLE_LINK_BUTTON_STEMS else lines)
     for label, *_rest in GALLERY_CHAR_BUTTONS.values():
         yield label
     for slots in CLEARLIST_CARDS.values():
@@ -368,6 +374,8 @@ def _render_zh_webp(
     ffmpeg_bin: str,
     tmp_dir: Path,
     tag: str,
+    align: str = "center",
+    margin_x: int = 0,
 ) -> bytes:
     """Render a Simplified Chinese `.webp` at exact `(width, height)`, preserving transparency."""
     non_empty = [ln for ln in lines if ln]
@@ -391,6 +399,7 @@ def _render_zh_webp(
 
     filters: List[str] = []
     font_escaped = _escape_drawtext(str(font_path))
+    x_expr = f"w-text_w-{margin_x}" if align == "right" else "(w-text_w)/2"
     for idx, line in enumerate(lines):
         if not line:
             continue
@@ -400,7 +409,7 @@ def _render_zh_webp(
         filters.append(
             f"drawtext=fontfile='{font_escaped}':text='{txt_escaped}':"
             f"fontsize={font_size}:fontcolor=0x{color_hex}{border_part}:"
-            f"x=(w-text_w)/2:y={y_pos}"
+            f"x={x_expr}:y={y_pos}"
         )
 
     vf_expr = ",".join(filters) if filters else "null"
@@ -630,6 +639,7 @@ def build_pack_ui_replacements(
     pack_entries: Dict[str, bytes],
     font_path: Optional[Path],
     target_lang: str = "en",
+    title_link_label: str = TITLE_LINK_LABEL_PROJECT,
 ) -> Tuple[Dict[str, bytes], dict]:
     """Generate Simplified Chinese UI `.webp` replacements across `data/`, `data_spec/`, `data_spec02/`."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -670,6 +680,8 @@ def build_pack_ui_replacements(
 
         # 1. Pure text / solid-bg textures (render per target entry's own original dimensions)
         for stem, (lines, ratio, fg, bg_border, bw, bg_spec) in ZH_TEXTURE_TEXTS.items():
+            if stem in TITLE_LINK_BUTTON_STEMS:
+                lines = [title_link_label]
             t_fg, t_border, t_bw, t_bg = _themed_text_style(stem, theme, fg, bg_border, bw, bg_spec)
             target_entries = [f"{prefix}{stem}_{slot}.webp" for slot in slots]
             target_entries.append(f"{prefix}{stem}_zh.webp")
@@ -677,9 +689,11 @@ def build_pack_ui_replacements(
                 if entry_path not in pack_entries:
                     continue
                 width, height = _read_webp_dimensions(pack_entries[entry_path])
-                jkey = ("text", theme, stem, width, height)
+                align = "right" if stem == "title/01_lic000" else "center"
+                margin_x = 33 if stem == "title/01_lic000" else 0
+                jkey = ("text", theme, stem, width, height, align, margin_x)
                 if jkey not in jobs:
-                    jobs[jkey] = ("text", (lines, ratio, t_fg, t_border, t_bw, t_bg, width, height))
+                    jobs[jkey] = ("text", (lines, ratio, t_fg, t_border, t_bw, t_bg, width, height, align, margin_x))
                 targets.append((entry_path, jkey))
 
         # 2. CG Gallery chibi pill buttons
@@ -723,9 +737,22 @@ def build_pack_ui_replacements(
             idx, (jkey, (kind, args)) = idx_and_item
             tag = f"tex_{idx:03d}"
             if kind == "text":
-                lines, ratio, fg, brd, bw, bg_spec, w, h = args
+                lines, ratio, fg, brd, bw, bg_spec, w, h, align, margin_x = args
                 return jkey, _render_zh_webp(
-                    lines, ratio, fg, brd, bw, bg_spec, w, h, resolved_font, ffmpeg_bin, tmp_dir, tag
+                    lines,
+                    ratio,
+                    fg,
+                    brd,
+                    bw,
+                    bg_spec,
+                    w,
+                    h,
+                    resolved_font,
+                    ffmpeg_bin,
+                    tmp_dir,
+                    tag,
+                    align=align,
+                    margin_x=margin_x,
                 )
             if kind == "pill":
                 orig_b, label, wipe_box, sample_x, fg_hex = args
@@ -757,6 +784,7 @@ def build_pack_ui_replacements(
         "rendered_stems": len(rendered_cache),
         "replaced_entries": len(replacements),
         "font_used": str(resolved_font),
+        "title_link_label": title_link_label,
     }
     return replacements, stats
 

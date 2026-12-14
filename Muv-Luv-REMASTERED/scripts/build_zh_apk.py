@@ -23,11 +23,14 @@ from .apk_patcher import (
     patch_apkvision_dex,
     patch_apkvision_libstub,
     patch_libstub_orientation,
+    patch_main_gut_title_center,
     patch_manifest_black_theme,
     patch_manifest_orientation,
     patch_native_fast_boot,
     patch_native_hide_cloud_icon,
     patch_native_hide_screen_bg,
+    patch_native_version_string,
+    patch_title_gut_layout,
     repack_apk,
     repack_inner_zip,
     sign_and_verify_apk,
@@ -52,6 +55,8 @@ from .fpd_pack import (
 from .script_matcher import MuvLuvScriptMatcher, verify_patched_egpacks
 from .ui_texture_patcher import (
     GUI_TEX_PREFIXES,
+    TITLE_LINK_LABEL_OFFICIAL,
+    TITLE_LINK_LABEL_PROJECT,
     build_pack_ui_replacements,
     iter_all_ui_texture_texts,
 )
@@ -63,7 +68,21 @@ from .uistring_patcher import (
 
 SPEC_CONFIG_ENTRY = "root/assets/data_spec/config.json"
 DEFAULT_OFFICIAL_SITE_URL = "https://github.com/RRRRUDDDD/Muv-Luv-Android-ZH"
+DEFAULT_TITLE_VERSION_TEXT = "Ver 1.2.43 汉化移植 v1.0.0"
 OFFICIAL_SITE_URL_LANG_KEYS = ("ja", "en", "zh", "fr", "it", "de", "es", "ko", "")
+TITLE_GUT_H = "root/assets/data_spec/gui/layers/title_h.gut"
+TITLE_GUT_V = "root/assets/data_spec/gui/layers/title_v.gut"
+# Symmetric 4-column button centers around x=960 (336, 752, 1168, 1584) with zero overlap
+TITLE_H_BUTTON_RECTS = {
+    "_new_btn": (136, None),
+    "_load_btn": (540, None),
+    "extras_btn": (1028, None),
+    "_option_btn": (1452, None),
+    "excharsel_btn": (196, None),
+    "jukebox_btn": (540, None),
+    "theater_btn": (1008, None),
+    "clearlist_btn": (1414, None),
+}
 CGVIEWER_GUT_PACK01D = (
     "root/assets/data_spec/gui/layers/cgviewer_h.gut",
     "root/assets/data_spec/gui/layers/cgviewer_v.gut",
@@ -71,6 +90,14 @@ CGVIEWER_GUT_PACK01D = (
 CGVIEWER_GUT_PACK00D = (
     "root/assets/data/gui/layers/cgviewer_h.gut",
     "root/assets/data/gui/layers/cgviewer_v.gut",
+)
+MAIN_GUT_PACK01D = (
+    "root/assets/data_spec/gui/layers/main_h.gut",
+    "root/assets/data_spec/gui/layers/main_v.gut",
+)
+MAIN_GUT_PACK00D = (
+    "root/assets/data/gui/layers/main_h.gut",
+    "root/assets/data/gui/layers/main_v.gut",
 )
 
 
@@ -120,6 +147,7 @@ def build_zh_apk(
     target_lang: str = "en",
     orientation: str = "sensorLandscape",
     official_site_url: Optional[str] = DEFAULT_OFFICIAL_SITE_URL,
+    version_text: Optional[str] = DEFAULT_TITLE_VERSION_TEXT,
     hide_cloud_icon: bool = True,
     hide_screen_bg: bool = True,
     fast_boot: bool = True,
@@ -247,8 +275,14 @@ def build_zh_apk(
     else:
         ui_stats = {"translated_entries": 0, "tracked_entries": 0}
 
+    title_link_label = (
+        TITLE_LINK_LABEL_PROJECT if official_site_url else TITLE_LINK_LABEL_OFFICIAL
+    )
+
     patched_texts.extend(ZH_BY_LABEL.values())
-    patched_texts.extend(iter_all_ui_texture_texts())
+    patched_texts.extend(iter_all_ui_texture_texts(title_link_label=title_link_label))
+    if version_text:
+        patched_texts.append(version_text)
     cjk_cps = collect_cjk_chars(patched_texts)
     subset_keep_cps = collect_subset_codepoints(patched_texts) if subset_font else None
 
@@ -275,6 +309,7 @@ def build_zh_apk(
             ui_tex_1d_candidates,
             chosen_font,
             target_lang=target_lang,
+            title_link_label=title_link_label,
         )
         print(
             f"      pack01d UI textures (EXTRA & UNLIMITED): rendered {ui_tex_1d_stats['rendered_stems']} variants -> "
@@ -292,6 +327,19 @@ def build_zh_apk(
                     pack01d_replacements[gut_entry], _ = strip_gut_bg_widget(
                         arc_1d.read_bytes(gut_entry)
                     )
+        if TITLE_GUT_H in arc_1d.by_name:
+            pack01d_replacements[TITLE_GUT_H], _ = patch_title_gut_layout(
+                arc_1d.read_bytes(TITLE_GUT_H), TITLE_H_BUTTON_RECTS
+            )
+        if TITLE_GUT_V in arc_1d.by_name:
+            pack01d_replacements[TITLE_GUT_V], _ = patch_title_gut_layout(
+                arc_1d.read_bytes(TITLE_GUT_V), {}
+            )
+        for gut_entry in MAIN_GUT_PACK01D:
+            if gut_entry in arc_1d.by_name:
+                pack01d_replacements[gut_entry], _ = patch_main_gut_title_center(
+                    arc_1d.read_bytes(gut_entry)
+                )
         rep_1d, tot_1d = arc_1d.rebuild(new_pack01d, pack01d_replacements)
     ap2_replacements["files/obb/pack01d.bin"] = new_pack01d
     if official_site_url:
@@ -340,6 +388,7 @@ def build_zh_apk(
             ui_tex_candidates,
             chosen_font,
             target_lang=target_lang,
+            title_link_label=title_link_label,
         )
         print(
             f"      pack00d UI textures: rendered {ui_tex_stats['rendered_stems']} variants -> "
@@ -353,6 +402,11 @@ def build_zh_apk(
                         arc_d.read_bytes(gut_entry)
                     )
             print("      Cleared CG viewer outer background fill in pack00d.bin")
+        for gut_entry in MAIN_GUT_PACK00D:
+            if gut_entry in arc_d.by_name:
+                pack00d_replacements[gut_entry], _ = patch_main_gut_title_center(
+                    arc_d.read_bytes(gut_entry)
+                )
         rep_d, tot_d = arc_d.rebuild(new_pack00d, pack00d_replacements)
     new_ap1 = work_dir / "assetpack1"
     repack_inner_zip(apk_path, "assets/assetpack1", new_ap1, {"files/obb/pack00d.bin": new_pack00d})
@@ -378,6 +432,10 @@ def build_zh_apk(
                 f"      Enabled fast boot & black-screen startup (skip logo/white flash, vib.txt, "
                 f"patch/account/billing checks, boot menu & shorten title fade) in libnative-activity.so ({n_boot} edits)"
             )
+        if version_text:
+            native_bytes, n_ver = patch_native_version_string(native_bytes, version_text)
+            native_modified = True
+            print(f"      Patched title version string -> {version_text!r} ({n_ver} edits)")
         if native_modified:
             byte_replacements["lib/arm64-v8a/libnative-activity.so"] = native_bytes
         manifest_bytes = zf.read("AndroidManifest.xml")
@@ -484,8 +542,16 @@ def main() -> None:
         "--official-url",
         default=DEFAULT_OFFICIAL_SITE_URL,
         help=(
-            "Override title-screen Official Website URL in config.json "
-            f"(default: {DEFAULT_OFFICIAL_SITE_URL}; pass empty string to keep original)"
+            "Override title-screen link URL in config.json and label button as '项目主页' "
+            f"(default: {DEFAULT_OFFICIAL_SITE_URL}; pass empty string to keep original URL and '官方网站' label)"
+        ),
+    )
+    parser.add_argument(
+        "--version-text",
+        default=DEFAULT_TITLE_VERSION_TEXT,
+        help=(
+            "Override bottom-right title version string "
+            f"(default: {DEFAULT_TITLE_VERSION_TEXT!r}; pass empty string to keep original)"
         ),
     )
     parser.add_argument(
@@ -534,6 +600,7 @@ def main() -> None:
         target_lang=args.target_lang,
         orientation=args.orientation,
         official_site_url=args.official_url or None,
+        version_text=args.version_text or None,
         hide_cloud_icon=not args.keep_cloud_icon,
         hide_screen_bg=not args.keep_screen_bg,
         fast_boot=not args.keep_boot_logos,
