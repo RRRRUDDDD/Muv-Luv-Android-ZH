@@ -1,0 +1,26 @@
+# Game & patch binaries (never commit copyrighted assets)
+*.apk
+*.idsig
+MUV-LUV1.1/
+1111/
+
+# Build outputs, signing keys & scratch files
+build/
+work/
+*.keystore
+*.jks
+*.log
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
