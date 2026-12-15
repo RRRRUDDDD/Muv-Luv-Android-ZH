@@ -69,6 +69,8 @@ python3 -m scripts.build_zh_apk \
 | `--builtin-font` | 不嵌入外部字体，仅将 `Font.cfg` 重定向至游戏内置 `FOTC-ARDABIAOSONGGBHEAVY.otf` | 关闭 |
 | `--orientation` | 屏幕方向锁定：`sensorLandscape`、`landscape`、`userLandscape`、`unspecified` | `sensorLandscape` |
 | `--official-url` | 覆盖标题画面外链地址并将按钮文字设为「项目主页」（传入空字符串 `""` 保留原链接与「官方网站」文字） | `https://github.com/RRRRUDDDD/Muv-Luv-Android-ZH` |
+| `--version-text` | 覆盖标题画面右下角版本文字（传入空字符串 `""` 保留原文字） | `Ver 1.2.43 汉化移植 v1.1.0` |
+| `--version-code` | 覆盖 `AndroidManifest.xml` 中的 `android:versionCode` 并同步写入 `files/obb/check<versionCode>.txt`，确保覆盖安装时 `DataExtractor` 自动重新解压 `pack*.bin` | 根据 `--version-text` 自动递增 |
 | `--keep-cloud-icon` | 保留标题画面云存档图标（默认隐藏） | 关闭 |
 | `--keep-screen-bg` | 保留游戏画面及 CG 鉴赏画面外的背景填充（默认纯黑不显示） | 关闭 |
 | `--keep-boot-logos` | 保留片头 Logo 视频与启动等待画面（默认开启极速冷启动并防闪白） | 关闭 |

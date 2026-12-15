@@ -67,8 +67,83 @@ ORIENTATION_MAP: Dict[str, int] = {
 }
 _ANDROID_ATTR_THEME = 0x01010000
 _ANDROID_ATTR_SCREEN_ORIENTATION = 0x0101001E
+_ANDROID_ATTR_VERSION_CODE = 0x0101021B
 _ANDROID_STYLE_THEME_NO_TITLE_FULLSCREEN = 0x01030007
 _ANDROID_STYLE_THEME_BLACK_NO_TITLE_FULLSCREEN = 0x0103000A
+
+
+def derive_version_code(base_version_code: int, version_text: Optional[str]) -> int:
+    """Derive a deterministic, strictly higher `android:versionCode` from a `vX.Y.Z` tag.
+
+    `com.android.support.DataExtractor.ExtractData()` skips re-extracting `assets/assetpack*`
+    into `files/obb/pack*.bin` whenever `versionName` and `versionCode` both match the
+    previously installed APK. Bumping `versionCode` per release forces in-place APK upgrades
+    to refresh `pack*.bin` without requiring uninstall or data wipe.
+    """
+    if version_text:
+        m = re.search(
+            r"(?:^|[^0-9A-Za-z])v(\d+)\.(\d+)\.(\d+)(?:$|[^0-9A-Za-z])",
+            version_text,
+            re.IGNORECASE,
+        )
+        if m:
+            offset = int(m.group(1)) * 10000 + int(m.group(2)) * 100 + int(m.group(3))
+            if offset > 0:
+                return base_version_code + offset
+    return base_version_code + 1
+
+
+def patch_manifest_version_code(
+    manifest_bytes: bytes,
+    new_version_code: Optional[int] = None,
+    version_text: Optional[str] = None,
+) -> Tuple[bytes, int, int]:
+    """In-place patch `android:versionCode` in binary AXML AndroidManifest.xml.
+
+    Returns `(patched_bytes, old_version_code, applied_version_code)`.
+    """
+    if len(manifest_bytes) < 8 or struct.unpack_from("<H", manifest_bytes, 0)[0] != 0x0003:
+        raise ValueError("Invalid binary AndroidManifest.xml (expected RES_XML_TYPE 0x0003)")
+
+    buf = bytearray(manifest_bytes)
+    total_size = struct.unpack_from("<I", buf, 4)[0]
+    pos = struct.unpack_from("<H", buf, 2)[0]
+    vc_str_idx: Optional[int] = None
+
+    while pos + 8 <= min(len(buf), total_size):
+        ctype, chdr, csize = struct.unpack_from("<HHI", buf, pos)
+        if csize < 8 or pos + csize > len(buf):
+            break
+        if ctype == 0x0180:  # RES_XML_RESOURCE_MAP_TYPE
+            n_ids = (csize - chdr) // 4
+            for i in range(n_ids):
+                rid = struct.unpack_from("<I", buf, pos + chdr + i * 4)[0]
+                if rid == _ANDROID_ATTR_VERSION_CODE:
+                    vc_str_idx = i
+                    break
+        elif ctype == 0x0102 and vc_str_idx is not None:  # RES_XML_START_ELEMENT_TYPE
+            body = pos + chdr
+            attr_start, attr_size, attr_count = struct.unpack_from("<HHH", buf, body + 8)
+            a_pos = body + attr_start
+            for _ in range(attr_count):
+                a_name = struct.unpack_from("<i", buf, a_pos + 4)[0]
+                if a_name == vc_str_idx:
+                    _sz, _r0, dtype, old_val = struct.unpack_from("<HBBi", buf, a_pos + 12)
+                    if dtype not in (0x10, 0x11):
+                        raise ValueError(f"Unexpected android:versionCode TypedValue type {dtype:#x}")
+                    target = (
+                        new_version_code
+                        if new_version_code is not None
+                        else derive_version_code(old_val, version_text)
+                    )
+                    if not (1 <= target <= 0x7FFFFFFF):
+                        raise ValueError(f"android:versionCode out of signed 32-bit range: {target}")
+                    struct.pack_into("<HBBi", buf, a_pos + 12, 8, 0, 0x10, target)
+                    return bytes(buf), old_val, target
+                a_pos += attr_size
+        pos += csize
+
+    raise ValueError("`android:versionCode` attribute not found in AndroidManifest.xml")
 
 
 def patch_manifest_orientation(manifest_bytes: bytes, orientation: int = 6) -> Tuple[bytes, int]:
@@ -845,14 +920,17 @@ def repack_inner_zip(
     assetpack_entry: str,
     dst_zip: Path,
     file_replacements: Dict[str, Path],
+    extra_bytes: Optional[Dict[str, bytes]] = None,
 ) -> None:
-    """Rebuild an uncompressed inner assetpack ZIP, replacing selected member files from disk."""
+    """Rebuild an uncompressed inner assetpack ZIP, replacing/adding selected members."""
     from .fpd_pack import SliceFile, locate_apk_entry_data_range
 
+    extra_bytes = extra_bytes or {}
     off, sz = locate_apk_entry_data_range(src_apk, assetpack_entry)
     dst_zip.parent.mkdir(parents=True, exist_ok=True)
     prev_limit = zipfile.ZIP64_LIMIT
     zipfile.ZIP64_LIMIT = _ZIP64_LIMIT
+    written_extra: set[str] = set()
     try:
         with open(src_apk, "rb") as raw_apk:
             sf = SliceFile(raw_apk, off, sz)
@@ -870,11 +948,21 @@ def repack_inner_zip(
                             out_info, "w", force_zip64=(fsize >= _ZIP64_LIMIT)
                         ) as wf:
                             shutil.copyfileobj(rf, wf, length=8 * 1024 * 1024)
+                    elif info.filename in extra_bytes:
+                        zout.writestr(out_info, extra_bytes[info.filename], compress_type=zipfile.ZIP_STORED)
+                        written_extra.add(info.filename)
                     else:
                         with zin.open(info, "r") as rf, zout.open(
                             out_info, "w", force_zip64=(info.file_size >= _ZIP64_LIMIT)
                         ) as wf:
                             shutil.copyfileobj(rf, wf, length=8 * 1024 * 1024)
+                for name, payload in extra_bytes.items():
+                    if name in written_extra:
+                        continue
+                    out_info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                    out_info.compress_type = zipfile.ZIP_STORED
+                    out_info.external_attr = 0o644 << 16
+                    zout.writestr(out_info, payload, compress_type=zipfile.ZIP_STORED)
     finally:
         zipfile.ZIP64_LIMIT = prev_limit
 

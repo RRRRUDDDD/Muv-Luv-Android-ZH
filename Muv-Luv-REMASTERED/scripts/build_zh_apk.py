@@ -26,6 +26,7 @@ from .apk_patcher import (
     patch_main_gut_title_center,
     patch_manifest_black_theme,
     patch_manifest_orientation,
+    patch_manifest_version_code,
     patch_native_fast_boot,
     patch_native_fix_pac_backtrace,
     patch_native_hide_cloud_icon,
@@ -149,6 +150,7 @@ def build_zh_apk(
     orientation: str = "sensorLandscape",
     official_site_url: Optional[str] = DEFAULT_OFFICIAL_SITE_URL,
     version_text: Optional[str] = DEFAULT_TITLE_VERSION_TEXT,
+    version_code: Optional[int] = None,
     hide_cloud_icon: bool = True,
     hide_screen_bg: bool = True,
     fast_boot: bool = True,
@@ -173,6 +175,12 @@ def build_zh_apk(
     print("[1/7] Reading libnative-activity.so & deriving FPD v2 scramble keystream...")
     with zipfile.ZipFile(apk_path, "r") as zf:
         so_bytes = zf.read("lib/arm64-v8a/libnative-activity.so")
+        manifest_bytes = zf.read("AndroidManifest.xml")
+    manifest_bytes, orig_version_code, target_version_code = patch_manifest_version_code(
+        manifest_bytes,
+        new_version_code=version_code,
+        version_text=version_text,
+    )
     scramble_table = derive_scramble_table(so_bytes)
     print(f"      Derived 65,536-byte keystream ({time.perf_counter() - t0:.1f}s)")
 
@@ -349,7 +357,18 @@ def build_zh_apk(
         print("      Cleared CG viewer outer background fill in pack01d.bin")
     print(f"      Rebuilt pack01d.bin ({rep_1d}/{tot_1d} entries replaced)")
     new_ap2 = work_dir / "assetpack2"
-    repack_inner_zip(apk_path, "assets/assetpack2", new_ap2, ap2_replacements)
+    ap2_extra_bytes = (
+        {f"files/obb/check{target_version_code}.txt": b" "}
+        if target_version_code != orig_version_code
+        else None
+    )
+    repack_inner_zip(
+        apk_path,
+        "assets/assetpack2",
+        new_ap2,
+        ap2_replacements,
+        extra_bytes=ap2_extra_bytes,
+    )
     print(f"      Rebuilt pack00m.bin ({rep_m}/{tot_m} entries replaced) -> assetpack2")
 
     print("[5/7] Patching fonts & UI textures in `pack00d.bin` & rebuilding `assets/assetpack1`...")
@@ -443,8 +462,12 @@ def build_zh_apk(
             print(f"      Patched title version string -> {version_text!r} ({n_ver} edits)")
         if native_modified:
             byte_replacements["lib/arm64-v8a/libnative-activity.so"] = native_bytes
-        manifest_bytes = zf.read("AndroidManifest.xml")
-        manifest_modified = False
+        manifest_modified = target_version_code != orig_version_code
+        if manifest_modified:
+            print(
+                f"      Bumped AndroidManifest.xml versionCode {orig_version_code} -> {target_version_code} "
+                f"(+ files/obb/check{target_version_code}.txt for in-place OBB refresh)"
+            )
         if fast_boot:
             manifest_bytes, n_theme = patch_manifest_black_theme(manifest_bytes)
             if n_theme:
@@ -560,6 +583,15 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--version-code",
+        type=int,
+        default=None,
+        help=(
+            "Override AndroidManifest.xml android:versionCode (default: auto-bump from --version-text "
+            "so in-place APK upgrades trigger DataExtractor to refresh files/obb/pack*.bin)"
+        ),
+    )
+    parser.add_argument(
         "--keep-cloud-icon",
         action="store_true",
         help="Keep the title-screen cloud-save icon instead of hiding it",
@@ -606,6 +638,7 @@ def main() -> None:
         orientation=args.orientation,
         official_site_url=args.official_url or None,
         version_text=args.version_text or None,
+        version_code=args.version_code,
         hide_cloud_icon=not args.keep_cloud_icon,
         hide_screen_bg=not args.keep_screen_bg,
         fast_boot=not args.keep_boot_logos,
