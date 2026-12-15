@@ -27,6 +27,7 @@ from .apk_patcher import (
     patch_manifest_black_theme,
     patch_manifest_orientation,
     patch_native_fast_boot,
+    patch_native_fix_pac_backtrace,
     patch_native_hide_cloud_icon,
     patch_native_hide_screen_bg,
     patch_native_version_string,
@@ -417,6 +418,10 @@ def build_zh_apk(
     with zipfile.ZipFile(apk_path, "r") as zf:
         native_bytes = so_bytes
         native_modified = False
+        native_bytes, n_pac = patch_native_fix_pac_backtrace(native_bytes)
+        if n_pac:
+            native_modified = True
+            print(f"      Disabled PAC-unsafe NDK _Unwind_Backtrace in libnative-activity.so ({n_pac} edits)")
         if hide_cloud_icon:
             native_bytes, n_cloud = patch_native_hide_cloud_icon(native_bytes)
             native_modified = True

@@ -131,3 +131,9 @@ Python 标准库 `zipfile.ZIP64_LIMIT` 默认为 2 GiB（`0x7FFFFFFF`），导�
   5. **`bxgame::views::Boot::onUpdateView`**：跳过加载与卸载 `"Boot"` 菜单（`boot_h.gut` 及 4 张启动 `.webp`），待 `savedata::Requestable` 完成后在黑幕下无缝切换至 `TitleView`。
   6. **`bxgame::views::TitleView::onUpdateView`**：将标题画面初始黑屏淡入由 `1.0s` 缩短为 `0.125s`（`FMOV S0, #0.125`）。
   7. **精准字体子集化**：`GuiFontCreator::FaceMapContainer::addFace` 不按文件名去重，启动时会按 `Font_en.cfg` 将重定向的字体同步读取并解析 5 份。将 `collect_subset_codepoints` 由全量 GB2312（3.24 MiB）精简为全游戏实需字符集 + 基础标点/假名/拉丁字符（1.43 MiB，100% 字形覆盖），同步字体读取与 FreeType 解析量减少约 9 MiB。
+
+### Android 14/15 ARM64 PAC 栈回溯闪退修复（`libnative-activity.so`）
+
+在启用了 ARM64 Pointer Authentication（PAC，`pac_enabled_keys = 0x0f`）的 Android 14/15+ 设备上，原版 `libnative-activity.so` 静态链接的旧版 NDK `libunwind`（`_Unwind_Backtrace`）不会剥离系统帧（`libart.so` / `libc.so`）保存的 `LR` 高位 PAC 签名。一旦 `eg::egLogging::emit_` 收到任意 `>= 0x190` 级别的日志（例如原版脚本 `10Apart_10月23日（火）夢あり.xml` 第 10640 行与 `20Bpart_04回目 11月15日（木）.xml` 第 11370 行残留的 `en!` 前缀背景节点在预加载期间被 `AdvManager::loadTexture` 跳过，随后 `AdvManager::isLoadedTexture` 打印无害警告 `TEXTURE NOT FOUND: %s`），即会调用 `eg::egDebugging::backtrace()` 触发 `unw_step` 解引用带 PAC 签名的返回地址导致 `SIGSEGV`。
+
+- **`patch_native_fix_pac_backtrace`**：由于引擎自身 `eg::egDebugging::isBacktraceEnabled()` 已固定返回 `0`，补丁通过 `.dynsym` 锚定 `eg::egDebugging::backtrace` 与 `egCaptureBacktrace` 并将两者改写为 `MOVZ W0, #0; RET`，同时经由两者共用的唯一 `BL` 目标定位静态链接的 `_Unwind_Backtrace` 并改写为 `MOVZ W0, #5 (_URC_END_OF_STACK); RET`（不触碰 C++ 异常展开 `_Unwind_RaiseException`），彻底消除全作在 ARM64 PAC 设备上的日志回溯闪退。

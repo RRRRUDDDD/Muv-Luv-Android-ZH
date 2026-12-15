@@ -26,6 +26,7 @@ _LIBSTUB_RET_OFFSETS = (0x84654, 0x91748, 0x93698, 0x9486C)
 _ARM64_RET = b"\xc0\x03\x5f\xd6"
 _ARM64_RET_ZERO = b"\x00\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #0; RET
 _ARM64_RET_ONE = b"\x20\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #1; RET
+_ARM64_RET_FIVE = b"\xa0\x00\x80\x52\xc0\x03\x5f\xd6"  # MOVZ W0, #5 (_URC_END_OF_STACK); RET
 _ARM64_NOP = b"\x1f\x20\x03\xd5"
 _ZIP64_LIMIT = 0xFFFFFFFF
 
@@ -54,6 +55,8 @@ _SYM_TITLE_UPDATE_VIEW = "_ZN6bxgame5views9TitleView12onUpdateViewEf"
 _SYM_MENU_FADE_IN = "_ZN6bxgame5menus11MenuManager6fadeInEfiii"
 _SYM_MAINFRAME_GET_VERSION = "_ZNK5smash2fw5frame9MainFrame16getVersionStringEv"
 _SYM_MAINFRAME_REMAKE_VERSION = "_ZN5smash2fw5frame9MainFrame19remakeVersionStringEv"
+_SYM_DEBUG_BACKTRACE = "_ZN2eg11egDebugging9backtraceEPPvii"
+_SYM_CAPTURE_BACKTRACE = "egCaptureBacktrace"
 
 # Android ActivityInfo.screenOrientation constants
 ORIENTATION_MAP: Dict[str, int] = {
@@ -619,6 +622,61 @@ def patch_native_fast_boot(data: bytes) -> Tuple[bytes, int]:
     patched += tv_patched
 
     return bytes(buf), patched
+
+
+def patch_native_fix_pac_backtrace(data: bytes) -> Tuple[bytes, int]:
+    """Disable PAC-unsafe NDK `_Unwind_Backtrace` calls in `libnative-activity.so`.
+
+    On Android 14/15+ devices with ARM64 Pointer Authentication (PAC) enabled, the old
+    statically-linked libunwind inside `libnative-activity.so` fails to strip PAC tags
+    from saved `LR` values when unwinding across system/ART frames, causing an instant
+    `SIGSEGV` whenever `eg::egLogging::emit_` logs any message with level >= 0x190
+    (e.g. benign `TEXTURE NOT FOUND` warnings during script prefetch). Since
+    `eg::egDebugging::isBacktraceEnabled()` already returns `false`, stubbing
+    `egDebugging::backtrace`, `egCaptureBacktrace` (-> 0 frames), and their shared
+    `_Unwind_Backtrace` target (-> `_URC_END_OF_STACK` = 5) eliminates the crash
+    without affecting C++ exception unwinding (`_Unwind_RaiseException`).
+    """
+    _v2f, sym_defs, _plt = _parse_arm64_elf_symbols(data)
+    for req in (_SYM_DEBUG_BACKTRACE, _SYM_CAPTURE_BACKTRACE):
+        if req not in sym_defs:
+            raise ValueError(f"Required symbol {req} not found in libnative-activity.so")
+
+    bt_va, bt_sz = sym_defs[_SYM_DEBUG_BACKTRACE]
+    cap_va, cap_sz = sym_defs[_SYM_CAPTURE_BACKTRACE]
+    if bt_sz < 8 or cap_sz < 8:
+        raise ValueError(f"Backtrace symbols too small (backtrace={bt_sz}, capture={cap_sz})")
+
+    bt_fo = _v2f(bt_va)
+    cap_fo = _v2f(cap_va)
+    buf = bytearray(data)
+
+    if buf[bt_fo : bt_fo + 8] == _ARM64_RET_ZERO and buf[cap_fo : cap_fo + 8] == _ARM64_RET_ZERO:
+        return bytes(buf), 0
+
+    def _find_bl_targets(va: int, fo: int, sz: int) -> list[int]:
+        targets = []
+        for off in range(0, sz, 4):
+            insn = struct.unpack_from("<I", buf, fo + off)[0]
+            if (insn & 0xFC000000) == 0x94000000:  # BL
+                imm26 = insn & 0x3FFFFFF
+                if imm26 & 0x2000000:
+                    imm26 -= 0x4000000
+                targets.append((va + off) + (imm26 << 2))
+        return targets
+
+    bt_bls = _find_bl_targets(bt_va, bt_fo, bt_sz)
+    cap_bls = _find_bl_targets(cap_va, cap_fo, cap_sz)
+    if len(bt_bls) != 1 or len(cap_bls) != 1 or bt_bls[0] != cap_bls[0]:
+        raise ValueError(
+            f"Could not uniquely anchor _Unwind_Backtrace (bt_bls={bt_bls}, cap_bls={cap_bls})"
+        )
+    uw_fo = _v2f(bt_bls[0])
+
+    buf[bt_fo : bt_fo + 8] = _ARM64_RET_ZERO
+    buf[cap_fo : cap_fo + 8] = _ARM64_RET_ZERO
+    buf[uw_fo : uw_fo + 8] = _ARM64_RET_FIVE
+    return bytes(buf), 3
 
 
 def patch_native_version_string(data: bytes, version_text: str) -> Tuple[bytes, int]:
