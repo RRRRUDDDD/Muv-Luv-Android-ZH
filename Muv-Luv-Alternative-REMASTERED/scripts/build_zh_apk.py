@@ -70,7 +70,7 @@ from .uistring_patcher import (
 
 SPEC_CONFIG_ENTRY = "root/assets/data_spec/config.json"
 DEFAULT_OFFICIAL_SITE_URL = "https://github.com/RRRRUDDDD/Muv-Luv-Android-ZH"
-DEFAULT_TITLE_VERSION_TEXT = "Ver 1.2.43 汉化移植 v1.0.0"
+DEFAULT_TITLE_VERSION_TEXT = "Ver 1.2.43 汉化移植 v1.1.0"
 OFFICIAL_SITE_URL_LANG_KEYS = ("ja", "en", "zh", "fr", "it", "de", "es", "ko", "")
 TITLE_GUT_H = "root/assets/data_spec/gui/layers/title_h.gut"
 TITLE_GUT_V = "root/assets/data_spec/gui/layers/title_v.gut"
